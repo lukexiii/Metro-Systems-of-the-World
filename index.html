@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset=utf-8 />
+<title>Metro Systems of the World</title>
+<meta name='viewport' content='initial-scale=1,maximum-scale=1,user-scalable=no' />
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.7.1/dist/leaflet.css" />
+
+<style>
+</style>
+
+</head>
+<body>
+    <div id='map'></div>
+    <div id='title-box'>
+    <h1>Metro Systems of the World</h1>
+    </div>
+
+
+<script src="https://code.jquery.com/jquery-2.1.4.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.7.1/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet-ajax/2.1.0/leaflet.ajax.min.js"></script>
+
+
+<script>
+console.log("hello world!");
+</script>
+</body>
+</html>
+
+
+//Styling the Page and Adding the Basemap
+
+<style>
+  body {
+    margin:0;
+    padding:0;
+    font-family:
+    sans-serif;
+    }
+
+ #title-box {
+    position: absolute;
+    left: 72px;
+    top: 10px;
+    width: 350px;
+    padding: 8px 12px;
+    background: rgba(255, 119, 0, 0.95);
+    box-shadow: 0 0 15px rgba(0, 0, 0, 0.2);
+    border-radius: 3px;
+    color: whitesmoke;
+    text-align: center;
+    z-index: 800;
+    box-sizing: border-box;
+}
+
+#title-box h1 {
+    position: static;
+    margin: 0;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    color: whitesmoke;
+    font-size: 2em;
+}
+
+#title-box h3 {
+    position: static;
+    margin: 3px 0 0;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    color: whitesmoke;
+    font-size: 1em;
+    font-weight: normal;
+}
+
+  #map {
+    position:absolute;
+    top:0;
+    bottom:0;
+    width:100%;
+   }
+
+   /* Smooth circle size transitions when toggling between the three stat toggles */
+.leaflet-interactive {
+    transition: r 0.7s ease, fill-opacity 0.5s ease;
+}
+   
+
+.size-legend {
+    background: white;
+    padding: 5px 7px;
+    border-radius: 4px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+    font-size: 11px;
+    line-height: 1.3;
+    width: 120px;
+    box-sizing: border-box;
+}
+
+
+</style>
+
+<script>
+    //map center and zoom
+    var map = L.map('map', {
+        center: [30, 20],
+        zoom: 2.5,
+        zoomSnap: 0.5
+    });
+
+    //basemap
+   var Esri_WorldTopoMap = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', {
+	attribution: 'Tiles &copy; Esri '
+}).addTo(map);
+
+
+// Helper to get the OSM subway route color from the parent relation
+function getSubwayColor(feature) {
+  const props = feature.properties || {};
+  if (props.colour) return props.colour;
+  if (props["@relations"] && props["@relations"].length > 0) {
+    for (let rel of props["@relations"]) {
+      if (rel.reltags && rel.reltags.colour) {
+        return rel.reltags.colour;
+      }
+    }
+  }
+  return "#666666"; // fallback to this gray color if a line has no color tag in OSM
+}
+
+// Create the subway lines layer and filter out the station points so that only the lines are kept)
+const subwayLinesLayer = L.geoJSON(null, {
+  filter: function (feature) {
+    return (
+      feature.geometry &&
+      (feature.geometry.type === "LineString" ||
+        feature.geometry.type === "MultiLineString")
+    );
+  },
+  style: function (feature) {
+    return {
+      color: getSubwayColor(feature),
+      weight: 3,
+      opacity: 0.9
+    };
+  },
+  interactive: false // keeps the mouse hovers focused on the graduated circle, essentially makes the subway routes non-hoverable
+});
+
+// Load the GeoJSON file from the project folder
+fetch("subways.json")
+  .then((response) => response.json())
+  .then((data) => {
+    subwayLinesLayer.addData(data);
+  })
+  .catch((err) => console.error("Error loading subway lines:", err));
+
+// show subway lines only when zoomed closer into a city
+map.on("zoomend", function () {
+    const isZoomedIn = map.getZoom() >= 6;
+
+    // 1. Toggle subway lines
+    if (isZoomedIn) {
+        if (!map.hasLayer(subwayLinesLayer)) {
+            subwayLinesLayer.addTo(map);
+        }
+        subwayLinesLayer.bringToBack();
+    } else {
+        if (map.hasLayer(subwayLinesLayer)) {
+            map.removeLayer(subwayLinesLayer);
+        }
+    }
+
+    // 2. Fade the circles when zoomed in so that subway routes that are underneath are still easy to see
+    if (stats) {
+        stats.setStyle({
+            fillOpacity: getCircleFillOpacity()
+        });
+    }
+});
+
+
+
+// 1. Configuration of the 3-Stat Toggle (metric)
+const metrics = {
+    length: {
+        key: "Length (km)",
+        label: "System Length",
+        minVal: 1.5,      // smallest metro length in dataset
+        maxVal: 909,
+        unit: " km",
+        maxRadius: 45
+    },
+    stations: {
+        key: "Stations",
+        label: "Stations",
+        minVal: 6,
+        maxVal: 424,
+        unit: "",
+        maxRadius: 45
+    },
+    ridership: {
+        key: "Annual Ridership (millions)",
+        label: "Annual Ridership",
+        minVal: 0.7,
+        maxVal: 3700.2,
+        unit: "M",
+        maxRadius: 45
+    }
+};
+
+let activeMetric = "length";
+
+const defaultFill = '#F48F56';
+const darkOrange  = '#CE6010';
+
+
+// 2. Helper functions for scaling, ranks, tooltip, and whatever else I decidde to add
+function parseMetric(val) {
+    if (val === null || val === undefined) return NaN;
+    const num = Number(String(val).replace(/,/g, '').trim());
+    return isNaN(num) ? NaN : num;
+}
+
+function calcRadius(value, metricKey) {
+    const num = parseMetric(value);
+    if (isNaN(num) || num <= 0) return 0; // hides n/a systems cleanly
+    const cfg = metrics[metricKey];
+    return Math.sqrt(num / cfg.maxVal) * cfg.maxRadius;
+}
+
+function assignRanks(geoJsonLayer, metricKey) {
+    const propName = metrics[metricKey].key;
+    const layers = geoJsonLayer.getLayers();
+
+    const sortedValues = layers
+        .map(l => parseMetric(l.feature.properties[propName]))
+        .filter(v => !isNaN(v))
+        .sort((a, b) => b - a);
+
+    layers.forEach(l => {
+        const val = parseMetric(l.feature.properties[propName]);
+        l.feature.properties._rank = isNaN(val) ? 'N/A' : (sortedValues.indexOf(val) + 1);
+    });
+}
+
+function buildTooltip(props, metricKey) {
+    const cfg = metrics[metricKey];
+    const rankText = props._rank !== 'N/A' ? ` (#${props._rank})` : '';
+
+    let statLine;
+    if (metricKey === "length") {
+        const km = props["Length (km)"];
+        const mi = props["Length (mi)"] || Math.round(parseMetric(km) * 0.621371);
+        statLine = `${cfg.label}: ${km}km | ${mi}mi${rankText}`;
+    } else {
+        statLine = `${cfg.label}: ${props[cfg.key]}${rankText}`;
+    }
+
+    return (
+        '<strong>' + props.System + '</strong>' +
+        '<br>' + props.City + ', ' + props.Country +
+        '<br>' + statLine
+    );
+}
+
+// Returns 0.15 opacity when zoomed in (zoom 6+) so subway lines show through the circles, or 0.6 when zoomed out
+function getCircleFillOpacity() {
+    return map.getZoom() >= 6 ? 0.15 : 0.6;
+}
+
+
+// 3. Load the data and draw/create the circles
+var stats = L.geoJson.ajax("data/stats.geojson", {
+    attribution: 'Data: Wikipedia - List of Metro Systems, Map: LUKE PHELPS',
+    pointToLayer: function (feature, latlng) {
+        return L.circleMarker(latlng, {
+            color: darkOrange,
+            opacity: 1,
+            weight: 2,
+            fillColor: defaultFill,
+            fillOpacity: 0.6,
+            radius: calcRadius(feature.properties[metrics[activeMetric].key], activeMetric)
+        })
+        .on({
+            mouseover: function (e) {
+                this.setStyle({
+                    color: darkOrange,
+                    fillColor: darkOrange,
+                    fillOpacity: 0.85
+                });
+            },
+            mouseout: function (e) {
+                this.setStyle({
+                    color: darkOrange,
+                    fillColor: defaultFill,
+                    fillOpacity: getCircleFillOpacity()
+    });
+            }
+        });
+    }
+}).addTo(map);
+
+// Runs only once stats.geojson finishes loading
+stats.on('data:loaded', function () {
+    updateMetric(activeMetric);
+});
+
+// 4. Update the function and the 3-buttin toggle control
+function updateMetric(newMetric) {
+    activeMetric = newMetric;
+    const cfg = metrics[activeMetric];
+
+    // Recalculate the rankings for the chosen stat
+    assignRanks(stats, activeMetric);
+
+    // Sort the layers in descending order so the the smaller circles stay on top and are still hoverable for the tooltip to show up
+    const sortedLayers = stats.getLayers().sort((a, b) => {
+        const valA = parseMetric(a.feature.properties[cfg.key]) || 0;
+        const valB = parseMetric(b.feature.properties[cfg.key]) || 0;
+        return valB - valA;
+    });
+
+    sortedLayers.forEach(function (layer) {
+        const val = layer.feature.properties[cfg.key];
+        const newR = calcRadius(val, activeMetric);
+
+        layer.setRadius(newR);
+        // Hide border stroke if radius is 0 (for 'n/a' ridership rows)
+        layer.setStyle({ opacity: newR === 0 ? 0 : 1 });
+
+        if (layer.getTooltip()) {
+            layer.setTooltipContent(buildTooltip(layer.feature.properties, activeMetric));
+        } else {
+            layer.bindTooltip(buildTooltip(layer.feature.properties, activeMetric));
+        }
+
+        layer.bringToFront(); // this draws the largest circle first the the smallest one last so that it is on top of the larger one
+        
+        updateLegend(activeMetric);
+    });
+}
+
+// Adding the custom toggle control/remote to the top-right of the map
+const toggleControl = L.control({ position: 'topright' });
+
+toggleControl.onAdd = function () {
+    const div = L.DomUtil.create('div', 'metric-toggle');
+    div.style.background = 'white';
+    div.style.padding = '8px';
+    div.style.borderRadius = '6px';
+    div.style.boxShadow = '0 2px 6px rgba(0,0,0,0.25)';
+    div.style.display = 'flex';
+    div.style.gap = '6px';
+
+    const options = [
+        { id: 'length', text: 'System Length' },
+        { id: 'stations', text: 'Stations' },
+        { id: 'ridership', text: 'Ridership' }
+    ];
+
+    options.forEach(opt => {
+        const btn = L.DomUtil.create('button', '', div);
+        btn.innerText = opt.text;
+        btn.style.padding = '6px 10px';
+        btn.style.border = '1px solid #B34B00';
+        btn.style.borderRadius = '4px';
+        btn.style.cursor = 'pointer';
+        btn.style.fontWeight = 'bold';
+        btn.style.background = opt.id === activeMetric ? '#ED7014' : '#fff';
+        btn.style.color = opt.id === activeMetric ? '#fff' : '#333';
+
+        btn.onclick = function (e) {
+            L.DomEvent.stopPropagation(e); // prevents map click underneath
+            // Update button active colors
+            div.querySelectorAll('button').forEach(b => {
+                b.style.background = '#fff';
+                b.style.color = '#333';
+            });
+            btn.style.background = '#ED7014';
+            btn.style.color = '#fff';
+
+            updateMetric(opt.id);
+        };
+    });
+
+    return div;
+};
+
+toggleControl.addTo(map);
+
+
+
+// 5. Dynamic legend (wish that was my nickname)
+var sizeLegend = L.control({ position: 'bottomright' });
+
+sizeLegend.onAdd = function (map) {
+    var div = L.DomUtil.create('div', 'size-legend');
+    div.id = 'metro-legend';
+    div.style.background = 'white';
+    div.style.padding = '10px 12px';
+    div.style.borderRadius = '6px';
+    div.style.boxShadow = '0 2px 6px rgba(0,0,0,0.25)';
+    div.style.textAlign = 'center';
+    return div;
+};
+
+sizeLegend.addTo(map);
+
+// Helper function so that the legend is redrawn whenever the active metric/toggle changes
+function updateLegend(metricKey) {
+    const div = document.getElementById('metro-legend');
+    if (!div) return;
+
+    const cfg = metrics[metricKey];
+    const minRadius = calcRadius(cfg.minVal, metricKey);
+    const maxRadius = calcRadius(cfg.maxVal, metricKey);
+
+    // Anchor both circles to the same bottom baseline so that the circles nest cleanly
+    const bottomY = 95;
+    const maxCy = bottomY - maxRadius;
+    const minCy = bottomY - minRadius;
+
+    div.innerHTML =
+        '<strong>' + cfg.label + '</strong>' +
+        '<svg width="110" height="100" style="display:block; margin: 4px auto;">' +
+            '<circle cx="55" cy="' + maxCy + '" r="' + maxRadius + '" ' +
+                'fill="#F48F56" fill-opacity="0.45" stroke="#CE6010" stroke-width="1.5" />' +
+            '<circle cx="55" cy="' + minCy + '" r="' + minRadius + '" ' +
+                'fill="#F48F56" fill-opacity="0.45" stroke="#CE6010" stroke-width="1.5" />' +
+        '</svg>' +
+        '<div>Min: ' + cfg.minVal.toLocaleString() + cfg.unit + '</div>' +
+        '<div>Max: ' + cfg.maxVal.toLocaleString() + cfg.unit + '</div>';
+}
+
+sizeLegend.addTo(map);
+
+
+stats.addTo(map);
+
+</script>
